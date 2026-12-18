@@ -1,0 +1,25 @@
+{
+  "name": "zzle-game",
+  "version": "1.1.0",
+  "license": "MIT",
+  "module": "game.ts",
+  "type": "module",
+  "scripts": {
+    "start": "bun run index.html",
+    "test": "bun test.ts",
+    "test:solver": "bun test solver.test.ts",
+    "css": "tailwindcss -i styles/tw.css -o app.css",
+    "css:watch": "tailwindcss -i styles/tw.css -o app.css --watch",
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.5",
+    "bun": "^1.4.5",
+    "bun-types": "latest",
+    "esbuild": "^0.25.0",
+    "tailwindcss": "^4.3.5"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

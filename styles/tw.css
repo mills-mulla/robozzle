@@ -1,0 +1,23 @@
+/* Tailwind v4 entry. Utilities + theme tokens only — preflight is deliberately
+   NOT imported yet, so the existing hand-written CSS keeps working. The full
+   markup migration (index.html + game.ts generated DOM) happens in Phase 4,
+   at which point `@import "tailwindcss";` replaces these two imports. */
+@import "tailwindcss/theme" layer(theme);
+@import "tailwindcss/utilities" layer(utilities);
+
+@source "../index.html";
+@source "../game.ts";
+@source "../endless.ts";
+@source "../daily.ts";
+@source "../editor.ts";
+
+/* Game design tokens — the single source of truth for colors once Phase 4
+   retires the :root variables in index.html. */
+@theme {
+  --color-tile-0: #6c3df0; /* purple */
+  --color-tile-1: #1fb8a8; /* teal   */
+  --color-tile-2: #ffb02e; /* orange */
+  --color-ink: #161616;
+  --color-panel: #232323;
+  --color-line: #3a3a3a;
+}

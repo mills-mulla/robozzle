@@ -1,0 +1,24 @@
+# Render Blueprint — Zzle static site.
+# Deploy: Render dashboard -> New -> Blueprint -> pick this repo,
+# or push this file and it is picked up automatically.
+services:
+  - type: web
+    name: zzle
+    runtime: static
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./dist
+    pullRequestPreviewsEnabled: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+    headers:
+      # Small site, fixed asset names (no hashing) — never cache stale bundles.
+      - path: /*
+        name: Cache-Control
+        value: no-cache
+      - path: /game.js
+        name: Content-Type
+        value: text/javascript; charset=utf-8
+      - path: /app.css
+        name: Content-Type
+        value: text/css; charset=utf-8
