@@ -60,14 +60,14 @@ function randomProg(rng: Rng, params: GenParams): Slot[][] {
     const out: Slot[] = [];
     for (let i = 0; i < len; i++) {
       const last = i === len - 1;
-      const w: [string, number][] = [['u', 6]];
+      const w: [string, number][] = [['u', 7]];
       if (params.actions.includes('l')) w.push(['l', 1.5]);
       if (params.actions.includes('r')) w.push(['r', 1.5]);
       if (params.actions.includes('p')) w.push(['p0', 0.4], ['p1', 0.4], ['p2', 0.4]);
       if (params.actions.includes('c')) {
         for (let j = 0; j < F; j++) {
           // tail calls into function 0 keep loops alive; other calls are rarer
-          w.push(['c' + j, last && j === 0 ? 3 : 0.5]);
+          w.push(['c' + j, last && j === 0 ? 5 : 0.5]);
         }
       }
       const a = weightedPick(rng, w);
@@ -89,19 +89,23 @@ const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0];
 // Trace a program on a half-built map, creating cells as the robot reaches
 // them. Mirrors engine.step semantics (conditions, tail calls, 500 stack,
 // 3000 steps). Returns null when the trace cannot yield a sane map.
-interface Trace { colors: Map<number, number>; visited: number[]; dir: number }
+interface Trace { colors: Map<number, number>; visited: number[]; dir: number; turned: boolean }
+
+// The map must fit the game canvas (16×12, per README); tracing freezes there.
+const MAXW = 16, MAXH = 12;
 
 function trace(prog: Slot[][], rng: Rng, params: GenParams): Trace | null {
   const colors = new Map<number, number>();
   let x = 0, y = 0;
   let dir = Math.floor(rng() * 4);
+  let minX = 0, minY = 0, maxX = 0, maxY = 0;
   colors.set(key(0, 0), Math.floor(rng() * 3));
   const stack: number[][] = [[0, 0]];
   const visited: number[] = [];
-  let steps = 0;
+  let steps = 0, turned = false;
   for (let guard = 0; guard < 20000; guard++) {
     const top = stack[stack.length - 1];
-    if (!top) return { colors, visited, dir }; // program ended
+    if (!top) return { colors, visited, dir, turned }; // program ended
     const [f, i0] = top;
     if (i0 >= prog[f].length) { stack.pop(); continue; }
     top[1]++;
@@ -117,20 +121,24 @@ function trace(prog: Slot[][], rng: Rng, params: GenParams): Trace | null {
     if (k === 'u') {
       const nx = x + DX[dir], ny = y + DY[dir];
       if (!colors.has(key(nx, ny))) {
-        if (colors.size >= params.cells) {
-          // Map is full: stop tracing here. The judge re-runs the program on
-          // the frozen map — programs that need more space lose there, but
-          // loop-walkers (e.g. "u c0") may already have collected every star.
-          return { colors, visited, dir };
+        // Freeze the map at the cell cap or when the bounding box would no
+        // longer fit the canvas. The judge re-runs the program on the frozen
+        // map — loop-walkers may already have collected every star.
+        if (colors.size >= params.cells ||
+            (nx < minX && maxX - nx + 1 > MAXW) || (nx > maxX && nx - minX + 1 > MAXW) ||
+            (ny < minY && maxY - ny + 1 > MAXH) || (ny > maxY && ny - minY + 1 > MAXH)) {
+          return { colors, visited, dir, turned };
         }
         colors.set(key(nx, ny), Math.floor(rng() * 3));
+        if (nx < minX) minX = nx; if (nx > maxX) maxX = nx;
+        if (ny < minY) minY = ny; if (ny > maxY) maxY = ny;
       }
       x = nx; y = ny;
       visited.push(key(x, y));
-    } else if (k === 'l') dir = (dir + 3) % 4;
-    else if (k === 'r') dir = (dir + 1) % 4;
+    } else if (k === 'l') { dir = (dir + 3) % 4; turned = true; }
+    else if (k === 'r') { dir = (dir + 1) % 4; turned = true; }
     else colors.set(key(x, y), n);
-    if (++steps > 3000) return { colors, visited, dir };
+    if (++steps > 3000) return { colors, visited, dir, turned };
   }
   return null;
 }
@@ -187,13 +195,13 @@ export function tryGen(index: number, params: GenParams, rng: Rng,
 
   // Quality gates — reject degenerate traces before judging.
   // The map must be reasonably large: forces programs that explore.
-  const minCells = Math.max(4, Math.floor(params.cells * 0.5));
+  const minCells = Math.max(4, Math.floor(params.cells * 0.4));
   if (t.colors.size < minCells) { if (why) why.reason = 'small'; return null; }
-  // Mechanics must at least appear in the program once their tier grants them.
+  // Mechanics must actually be exercised once their tier grants them: a turn
+  // must have fired (no straight-line maps), conditions/paint/helpers must at
+  // least appear in the program.
+  if (params.tier >= 1 && !t.turned) { if (why) why.reason = 'no-turn'; return null; }
   const tokens = prog.flat().map(sl => (sl.c === null ? '' : sl.c + '?') + sl.a);
-  if (params.tier >= 1 && !tokens.some(tk => tk.includes('l') || tk.includes('r'))) {
-    if (why) why.reason = 'no-turn'; return null;
-  }
   if (params.tier >= 3 && params.conds && !prog.flat().some(sl => sl.c !== null)) {
     if (why) why.reason = 'no-cond'; return null;
   }
@@ -216,6 +224,17 @@ export function tryGen(index: number, params: GenParams, rng: Rng,
     const j = Math.floor(rng() * (i + 1));
     [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
   }
+  // Bounding box must fit the game canvas (16×12, per README).
+  let minX = 99, minY = 99, maxX = -99, maxY = -99;
+  for (const k of t.colors.keys()) {
+    minX = Math.min(minX, kx(k)); minY = Math.min(minY, ky(k));
+    maxX = Math.max(maxX, kx(k)); maxY = Math.max(maxY, ky(k));
+  }
+  if (maxX - minX + 1 > 16 || maxY - minY + 1 > 12) {
+    if (why) why.reason = 'bbox';
+    return null;
+  }
+
   const starKeys = new Set(candidates.slice(0, Math.min(params.stars, candidates.length)));
   if (starKeys.size === 0) { if (why) why.reason = 'no-stars'; return null; }
 
@@ -226,7 +245,7 @@ export function tryGen(index: number, params: GenParams, rng: Rng,
 
 // Deterministic: genLevel(N) always returns the same level. Attempts walk a
 // deterministic seed sequence, so no storage is needed for the endless ladder.
-export function genLevel(index: number, maxAttempts = 1000): Def {
+export function genLevel(index: number, maxAttempts = 4000): Def {
   const params = tierParams(index);
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const seed = ((index * 0x9E3779B9) ^ (attempt * 0x85EBCA6B)) >>> 0;
