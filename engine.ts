@@ -10,15 +10,21 @@ export interface Def {
   s: string[];                // reference solution, one string per function
 }
 export interface Sim {
-  def: Def; w: number; h: number; board: number[][]; stars: Set<string>;
+  def: Def; w: number; h: number; board: number[][]; stars: Set<number>;
   x: number; y: number; d: number; stack: [number, number][]; steps: number;
   status: 'ready' | 'run' | 'won' | 'fell' | 'done' | 'loop'; active: [number, number] | null;
 }
 
+// Numeric key for a cell, used for the star set: no string allocation in the
+// hot path (the solver runs hundreds of thousands of simulations).
+export function starKey(x: number, y: number): number {
+  return (x + 64) * 128 + (y + 64);
+}
+
 export function newSim(def: Def): Sim {
   const board = def.m.map(r => [...r].map(ch => (ch === '.' ? -1 : 'pto'.indexOf(ch.toLowerCase()))));
-  const stars = new Set<string>();
-  def.m.forEach((r, y) => [...r].forEach((ch, x) => { if (ch !== '.' && ch === ch.toUpperCase()) stars.add(`${x},${y}`); }));
+  const stars = new Set<number>();
+  def.m.forEach((r, y) => [...r].forEach((ch, x) => { if (ch !== '.' && ch === ch.toUpperCase()) stars.add(starKey(x, y)); }));
   return {
     def, w: Math.max(...def.m.map(r => r.length)), h: def.m.length, board, stars,
     x: def.r[0], y: def.r[1], d: def.r[2], stack: [[0, 0]], steps: 0, status: 'ready', active: null,
@@ -66,7 +72,7 @@ export function step(s: Sim, prog: Slot[][]): void {
     if (++s.steps > 3000) { s.status = 'loop'; return; }
     // Stars are collected by arriving on a tile (movement), not by turning or
     // painting in place — so a star on the start tile needs the robot to come back.
-    if (k === 'u' && s.stars.delete(`${s.x},${s.y}`) && s.stars.size === 0) s.status = 'won';
+    if (k === 'u' && s.stars.delete(starKey(s.x, s.y)) && s.stars.size === 0) s.status = 'won';
     return;
   }
   s.status = 'loop';

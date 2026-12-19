@@ -8,6 +8,9 @@
     "start": "bun run index.html",
     "test": "bun test.ts",
     "test:solver": "bun test solver.test.ts",
+    "test:gen": "bun test gen.test.ts",
+    "test:pipeline": "bun test pipeline.test.ts",
+    "test:daily": "bun test daily.test.ts",
     "css": "tailwindcss -i styles/tw.css -o app.css",
     "css:watch": "tailwindcss -i styles/tw.css -o app.css --watch",
     "build": "node build.mjs"

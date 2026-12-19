@@ -1,23 +1,200 @@
-/* Tailwind v4 entry. Utilities + theme tokens only — preflight is deliberately
-   NOT imported yet, so the existing hand-written CSS keeps working. The full
-   markup migration (index.html + game.ts generated DOM) happens in Phase 4,
-   at which point `@import "tailwindcss";` replaces these two imports. */
-@import "tailwindcss/theme" layer(theme);
-@import "tailwindcss/utilities" layer(utilities);
+/* Tailwind v4 entry — full import (preflight included; index.html is built on
+   Tailwind utilities). Game-specific pieces that Tailwind can't express
+   (canvas palette buttons, slot states, the memory grid) live in @layer
+   components below and keep their original class names so game.ts and
+   memory.ts keep working. */
+@import "tailwindcss";
 
 @source "../index.html";
 @source "../game.ts";
+@source "../memory.ts";
 @source "../endless.ts";
 @source "../daily.ts";
 @source "../editor.ts";
 
-/* Game design tokens — the single source of truth for colors once Phase 4
-   retires the :root variables in index.html. */
 @theme {
   --color-tile-0: #6c3df0; /* purple */
   --color-tile-1: #1fb8a8; /* teal   */
   --color-tile-2: #ffb02e; /* orange */
-  --color-ink: #161616;
-  --color-panel: #232323;
-  --color-line: #3a3a3a;
+  --color-ink: #0b0b10;
+  --color-panel: #17171e;
+  --color-line: #2c2c36;
+  --font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
+}
+
+/* ---------- base ---------- */
+body {
+  background: #0b0b10;
+  color: #d4d4d8;
+  font-family: var(--font-sans);
+  min-height: 100vh;
+  user-select: none;
+}
+/* soft brand glows behind the layout */
+.glow {
+  position: fixed; z-index: -1; border-radius: 9999px; filter: blur(90px); opacity: .16;
+}
+.glow-a { width: 480px; height: 480px; background: #6c3df0; top: -160px; left: -120px; }
+.glow-b { width: 420px; height: 420px; background: #1fb8a8; bottom: -160px; right: -100px; }
+
+/* ---------- reusable buttons ---------- */
+@layer components {
+  .tabbtn {
+    border-radius: 9999px; padding: 6px 16px; font-size: 14px; color: #a1a1aa;
+    transition: color .15s, background .15s;
+  }
+  .tabbtn:hover { color: #fff; }
+  .tabbtn.cur { background: linear-gradient(135deg, #6c3df0, #1fb8a8); color: #fff; font-weight: 600; }
+
+  .ghostbtn {
+    border-radius: 8px; border: 1px solid rgba(255,255,255,.1); padding: 5px 12px;
+    font-size: 13px; color: #d4d4d8; transition: background .15s, border-color .15s;
+  }
+  .ghostbtn:hover { background: rgba(255,255,255,.07); }
+  .ghostbtn.on { border-color: #1fb8a8; color: #7de8da; }
+
+  .navbtn {
+    border-radius: 8px; border: 1px solid rgba(255,255,255,.1); padding: 5px 14px;
+    font-size: 14px; color: #d4d4d8; transition: background .15s;
+  }
+  .navbtn:hover:not(:disabled) { background: rgba(255,255,255,.07); }
+  .navbtn:disabled { opacity: .3; cursor: default; }
+
+  .sidebtn {
+    width: 44px; height: 44px; border-radius: 10px; font-size: 20px; color: #e4e4e7;
+    background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.1);
+    transition: background .15s, border-color .15s;
+  }
+  .sidebtn:hover { background: rgba(255,255,255,.09); }
+
+  .btn {
+    width: 46px; height: 46px; border-radius: 10px; font-size: 22px; color: #e4e4e7;
+    background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1);
+    transition: background .15s, transform .05s;
+  }
+  .btn:hover { background: rgba(255,255,255,.1); }
+  .btn:active { transform: scale(.94); }
+}
+
+/* condition color chips */
+.k0 { background: #6c3df0 !important; border-color: #5630c4 !important; }
+.k1 { background: repeating-linear-gradient(135deg, #1fb8a8 0 5px, #118a7d 5px 7px) !important; border-color: #118a7d !important; }
+.k2 { background: #ffb02e !important; border-color: #d98f14 !important; }
+
+/* program slots */
+.frow { display: flex; gap: 6px; align-items: center; }
+.lab { width: 26px; font-size: 20px; text-align: center; color: #71717a; }
+.slot {
+  width: 46px; height: 46px; border-radius: 10px; display: flex; align-items: center;
+  justify-content: center; font-size: 22px; cursor: pointer; text-shadow: 0 0 3px #000;
+  background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1);
+  transition: border-color .1s;
+}
+.slot:hover { border-color: rgba(255,255,255,.3); }
+.slot.sel { outline: 2px solid #fff; outline-offset: 1px; }
+.slot.act { box-shadow: 0 0 0 3px #f87171; }
+
+/* level dots (campaign + endless + memory) */
+.dot {
+  width: 24px; height: 24px; border-radius: 9999px; border: 1px solid rgba(255,255,255,.12);
+  background: transparent; font-size: 11px; padding: 0; color: #71717a;
+  transition: background .15s, color .15s, border-color .15s;
+}
+.dot:hover { color: #fff; border-color: rgba(255,255,255,.4); }
+.dot.done { background: #14532d; border-color: #166534; color: #86efac; }
+.dot.cur { border-color: #fff; color: #fff; }
+
+/* status */
+#status.ok { color: #6fdc8c; }
+#status.bad { color: #ff8a80; }
+
+/* timer chip active state */
+#timer.on { border-color: #1fb8a8; color: #7de8da; }
+
+/* hint pulse */
+.pulse { animation: pulse 1.2s infinite; border-color: #ffb02e !important; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 5px rgba(255,176,46,.35); } }
+
+/* modal typography */
+#card h2 { margin: 0 0 10px; font-size: 18px; color: #fff; }
+#card p { margin: 8px 0; }
+#card ul { padding-left: 20px; margin: 8px 0; }
+#card li { margin: 4px 0; }
+.dim { color: #a1a1aa; }
+
+/* building overlay spinner */
+.spin {
+  width: 34px; height: 34px; border-radius: 9999px;
+  border: 3px solid rgba(255,255,255,.15); border-top-color: #1fb8a8;
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- memory game (class contract with memory.ts) ---------- */
+.mem-only { display: none; }
+body.memory .mem-only { display: flex; }
+body.memory #mem { display: grid; }
+body.memory .robot-only, body.memory canvas { display: none !important; }
+#mem {
+  --n: 5;
+  width: min(92vw, 480px);
+  aspect-ratio: 1;
+  margin: 0 auto;
+  grid-template-columns: repeat(var(--n), 1fr);
+  gap: 6px; padding: 10px; background: #14141a; border-radius: 12px;
+}
+.mc {
+  border: none; border-radius: 10px; background: rgba(255,255,255,.05);
+  padding: 0; transition: background .15s, transform .1s; cursor: default;
+}
+#mem.live .mc { cursor: pointer; }
+#mem.live .mc:hover { background: rgba(255,255,255,.12); }
+#mem.live .mc:active { transform: scale(.94); }
+.mc.on { background: #2f7bff; box-shadow: 0 0 12px rgba(47,123,255,.6); animation: mcpop .3s cubic-bezier(.2,1.4,.4,1) backwards; }
+.mc.pick, #mem.live .mc.pick:hover { background: #1fb8a8; animation: mcpop .22s cubic-bezier(.2,1.4,.4,1) backwards; }
+.mc.hit, .lg .hit { background: #3fbf6a; }
+.mc.wrong, .lg .wrong { background: #e05555; }
+.mc.miss, .lg .miss { background: transparent; box-shadow: inset 0 0 0 3px #ffb02e; }
+.mc.hit, .mc.wrong, .mc.miss { animation: mcflip .35s ease backwards; }
+@keyframes mcpop { from { transform: scale(.5); opacity: .25; } }
+@keyframes mcflip { from { transform: scale(.7) rotateX(80deg); opacity: .3; } }
+#mphases span { padding: 4px 10px; border-radius: 12px; border: 1px solid rgba(255,255,255,.12); }
+#mphases .past { color: #71717a; }
+#mphases .cur { color: #fff; border-color: #fff; }
+#mphases .cur.ok { border-color: #3fbf6a; color: #8fe8aa; }
+#mphases .cur.bad { border-color: #e05555; color: #ff9a9a; }
+.ovsub { font-size: 14px; color: #d4d4d8; text-align: center; padding: 0 16px; }
+.ovrow { display: flex; gap: 10px; }
+#mact .go { border-color: #1fb8a8; color: #7de8da; }
+.lg { margin-left: 10px; font-size: 12px; color: #a1a1aa; }
+.lg i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 3px 0 8px; }
+
+/* keyboard focus */
+:focus-visible { outline: 2px solid #1fb8a8; outline-offset: 2px; }
+
+/* ---------- responsive ----------
+   The board is a fixed 16×12 canvas scaled by max-width; the editor, palette
+   and dots wrap. Two breakpoints tune density at the extremes. */
+@media (max-width: 640px) {
+  #app { gap: 10px; padding: 12px; }
+  .frow { flex-wrap: wrap; }        /* long functions wrap instead of overflowing */
+  #dots { gap: 4px; }
+  .dot { width: 26px; height: 26px; } /* bigger touch targets */
+  #side { flex-direction: row; }      /* run controls beside the board, not stacked */
+  #stage { flex-direction: column-reverse; align-items: center; }
+  #stage nav { flex-direction: row !important; }
+}
+@media (max-width: 400px) {
+  .btn, .slot { width: 40px; height: 40px; font-size: 20px; }
+  .sidebtn { width: 40px; height: 40px; font-size: 18px; }
+  .dot { width: 22px; height: 22px; font-size: 10px; }
+  .tabbtn { padding: 5px 12px; font-size: 13px; }
+}
+
+/* landscape phones / short viewports: keep the board visible without scrolling */
+@media (max-height: 520px) and (orientation: landscape) {
+  #app { gap: 6px; padding: 6px; }
+  #stage { flex-direction: row; align-items: flex-start; }
+  #stage nav { flex-direction: column !important; }
+  #dots { max-height: 52px; overflow-y: auto; }
 }

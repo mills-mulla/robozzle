@@ -22,16 +22,21 @@ export interface GenParams {
 }
 
 // Tier curve: every 10 endless levels the constraints ratchet up, saturating
-// at tier 12. Kept deliberately small so the Phase 3 uniqueness solver stays
-// exhaustive (maps <= ~34 cells, <= 8 slots).
+// at tier 12. Deliberately kept inside the solver's verifiable envelope
+// (pipeline.ts proves each level's minimal solution unique, and enumeration
+// cost is options^slots): condition colors stay <= 2 and the action palette
+// grows slowly, so proofs stay exhaustive and fast at every tier.
 export function tierParams(index: number): GenParams {
   const tier = Math.min(12, Math.floor(index / 10));
   const funcs = tier < 7 ? 1 : tier < 10 ? 2 : 3;
-  const slots = Math.min(8, 2 + tier);
+  // Shaping programs get more room than the solver needs: the pipeline only
+  // has to verify a SHORTER minimal solution, so extra slots here just give
+  // the trace more mechanics to exercise (raising gen acceptance).
+  const slots = Math.min(9, 2 + tier);
   let actions = 'uc';
   if (tier >= 1) actions = 'ulrc';
-  if (tier >= 5) actions += 'p';
-  const conds = tier === 0 ? '' : tier < 3 ? '0' : tier < 5 ? '02' : '012';
+  if (tier >= 6) actions += 'p';
+  const conds = tier === 0 ? '' : tier < 3 ? '0' : '02';
   return {
     tier,
     cells: 10 + Math.min(tier, 8) * 3,
@@ -60,14 +65,28 @@ function randomProg(rng: Rng, params: GenParams): Slot[][] {
     const out: Slot[] = [];
     for (let i = 0; i < len; i++) {
       const last = i === len - 1;
+      // Function 0 always ends in a tail self-call: the program loops, so the
+      // trace keeps walking and the map grows to the cap instead of the run
+      // ending after a handful of moves.
+      if (f === 0 && last && params.actions.includes('c')) {
+        const c = conds.length > 0 && rng() < 0.15
+          ? conds[Math.floor(rng() * conds.length)]
+          : null;
+        out.push({ c, a: 'c0' });
+        continue;
+      }
       const w: [string, number][] = [['u', 7]];
-      if (params.actions.includes('l')) w.push(['l', 1.5]);
-      if (params.actions.includes('r')) w.push(['r', 1.5]);
-      if (params.actions.includes('p')) w.push(['p0', 0.4], ['p1', 0.4], ['p2', 0.4]);
+      if (params.actions.includes('l')) w.push(['l', 1.0]);
+      if (params.actions.includes('r')) w.push(['r', 1.0]);
+      if (params.actions.includes('p')) {
+        // Paint gets more likely with tier: high tiers must exercise it, and
+        // sparse weights starved the trace of paint-shaped maps.
+        const pw = 0.4 + 0.15 * params.tier;
+        w.push(['p0', pw], ['p1', pw], ['p2', pw]);
+      }
       if (params.actions.includes('c')) {
         for (let j = 0; j < F; j++) {
-          // tail calls into function 0 keep loops alive; other calls are rarer
-          w.push(['c' + j, last && j === 0 ? 5 : 0.5]);
+          w.push(['c' + j, j === 0 ? 0.5 : 1.0]);
         }
       }
       const a = weightedPick(rng, w);
@@ -97,12 +116,13 @@ const MAXW = 16, MAXH = 12;
 function trace(prog: Slot[][], rng: Rng, params: GenParams): Trace | null {
   const colors = new Map<number, number>();
   let x = 0, y = 0;
-  let dir = Math.floor(rng() * 4);
+  const dir = Math.floor(rng() * 4); // initial robot direction
+  let d = dir;
   let minX = 0, minY = 0, maxX = 0, maxY = 0;
   colors.set(key(0, 0), Math.floor(rng() * 3));
   const stack: number[][] = [[0, 0]];
   const visited: number[] = [];
-  let steps = 0, turned = false;
+  let steps = 0, turned = false, sinceNew = 0;
   for (let guard = 0; guard < 20000; guard++) {
     const top = stack[stack.length - 1];
     if (!top) return { colors, visited, dir, turned }; // program ended
@@ -119,7 +139,7 @@ function trace(prog: Slot[][], rng: Rng, params: GenParams): Trace | null {
       continue;
     }
     if (k === 'u') {
-      const nx = x + DX[dir], ny = y + DY[dir];
+      const nx = x + DX[d], ny = y + DY[d];
       if (!colors.has(key(nx, ny))) {
         // Freeze the map at the cell cap or when the bounding box would no
         // longer fit the canvas. The judge re-runs the program on the frozen
@@ -135,9 +155,11 @@ function trace(prog: Slot[][], rng: Rng, params: GenParams): Trace | null {
       }
       x = nx; y = ny;
       visited.push(key(x, y));
-    } else if (k === 'l') { dir = (dir + 3) % 4; turned = true; }
-    else if (k === 'r') { dir = (dir + 1) % 4; turned = true; }
+      sinceNew = 0;
+    } else if (k === 'l') { d = (d + 3) % 4; turned = true; }
+    else if (k === 'r') { d = (d + 1) % 4; turned = true; }
     else colors.set(key(x, y), n);
+    if (++sinceNew > 60) return null; // cycling without exploring
     if (++steps > 3000) return { colors, visited, dir, turned };
   }
   return null;
@@ -185,17 +207,144 @@ function wins(def: Def): boolean {
   return sim.status === 'won';
 }
 
+// ---------- archetypes ----------
+// Like the hand-made campaign, endless levels come in recognizable puzzle
+// families. Consecutive levels rotate through them, so the same command combo
+// never repeats ten times in a row. 'ring' and 'snake' maps are built
+// geometrically: their turning cells carry the condition color, so a tiny
+// condition-gated program laps the whole shape and the solver's uniqueness
+// proof stays cheap. 'meander' is the original trace-grown free form.
+export type Archetype = 'ring' | 'snake' | 'meander';
+
+export function archetypeFor(index: number, stage: number): Archetype {
+  const tier = Math.min(12, Math.floor(index / 10));
+  if (tier === 0) return 'meander'; // no conditions yet to drive a shape
+  const list: Archetype[] = ['ring', 'snake', 'meander'];
+  return list[index % list.length];
+}
+
+// The condition color a shape's turning cells use; rotates when the tier
+// grants two colors.
+function condColor(params: GenParams, index: number): number {
+  return params.conds.includes('2') && index % 2 === 1 ? 2 : 0;
+}
+
+function gridDef(index: number, params: GenParams, grid: string[],
+  w: number, r: [number, number, number], sol: string): Def {
+  return {
+    name: `Endless ${index + 1}`,
+    f: [sol.split(' ').length],
+    a: params.actions,
+    k: params.conds,
+    m: grid,
+    r,
+    s: [sol],
+  };
+}
+
+// Rectangle ring: corners carry the condition color, so "u c?r c0" laps it.
+function buildRing(rng: Rng, params: GenParams, index: number): Def | null {
+  const c = condColor(params, index);
+  const cells = params.cells;
+  // pick w, h with perimeter 2(w+h)-4 <= cells, w <= 16, h <= 12
+  let w = 0, h = 0;
+  for (let tries = 0; tries < 40; tries++) {
+    w = 3 + Math.floor(rng() * Math.min(10, cells - 2));
+    const hMax = Math.min(12, Math.floor((cells + 4) / 2) - w);
+    if (hMax >= 3) { h = 3 + Math.floor(rng() * (hMax - 2)); break; }
+  }
+  if (!w || !h) return null;
+  // perimeter walk order, starting top-left going right
+  const perim: [number, number][] = [];
+  for (let x = 0; x < w; x++) perim.push([x, 0]);
+  for (let y = 1; y < h; y++) perim.push([w - 1, y]);
+  for (let x = w - 2; x >= 0; x--) perim.push([x, h - 1]);
+  for (let y = h - 2; y >= 1; y--) perim.push([0, y]);
+  const corners = new Set(['0,0', `${w - 1},0`, `${w - 1},${h - 1}`, `0,${h - 1}`]);
+  const others = [0, 1, 2].filter(x => x !== c);
+  const grid: string[] = Array.from({ length: h }, () => Array(w).fill('.'));
+  for (const [x, y] of perim) {
+    grid[y][x] = corners.has(`${x},${y}`) ? 'pto'[c] : 'pto'[others[Math.floor(rng() * others.length)]];
+  }
+  // stars on perimeter cells; the start cell qualifies (the lap returns to it)
+  const idxs = perim.map((_, i) => i);
+  for (let i = idxs.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [idxs[i], idxs[j]] = [idxs[j], idxs[i]]; }
+  const nStars = Math.min(params.stars, perim.length);
+  for (let i = 0; i < nStars; i++) {
+    const [x, y] = perim[idxs[i]];
+    grid[y][x] = grid[y][x].toUpperCase();
+  }
+  // robot on a straight, facing along the lap
+  let start = Math.floor(rng() * perim.length);
+  for (let i = 0; i < perim.length; i++) {
+    const [x, y] = perim[(start + i) % perim.length];
+    if (!corners.has(`${x},${y}`)) { start = (start + i) % perim.length; break; }
+  }
+  const [sx, sy] = perim[start];
+  const [nx, ny] = perim[(start + 1) % perim.length];
+  const d = nx > sx ? 1 : nx < sx ? 3 : ny > sy ? 2 : 0;
+  return gridDef(index, params, grid.map(r => r.join('')), w, [sx, sy, d], `u ${c}?r c0`);
+}
+
+// Serpentine: rows two apart, joined at alternating ends by connector cells.
+// Row-end cells carry the condition color; "u c?r c0" snakes down the map.
+function buildSnake(rng: Rng, params: GenParams, index: number): Def | null {
+  const c = condColor(params, index);
+  const cells = params.cells;
+  const rows = 2 + Math.floor(rng() * 4); // 2..5 rows -> height 2*rows-1 <= 11
+  const wMax = Math.min(16, Math.floor((cells - rows + 1) / rows));
+  if (wMax < 4) return null;
+  const w = 4 + Math.floor(rng() * (wMax - 3));
+  const others = [0, 1, 2].filter(x => x !== c);
+  const grid: string[][] = Array.from({ length: rows * 2 - 1 }, () => Array(w).fill('.'));
+  const cellsList: [number, number][] = [];
+  for (let i = 0; i < rows; i++) {
+    const y = i * 2;
+    for (let x = 0; x < w; x++) {
+      const end = x === 0 || x === w - 1;
+      grid[y][x] = end ? 'pto'[c] : 'pto'[others[Math.floor(rng() * others.length)]];
+      cellsList.push([x, y]);
+    }
+    if (i < rows - 1) { // connector at the alternating far end
+      const cx = i % 2 === 0 ? w - 1 : 0;
+      grid[y + 1][cx] = 'pto'[others[Math.floor(rng() * others.length)]];
+      cellsList.push([cx, y + 1]);
+    }
+  }
+  // stars anywhere except the start cell (the snake never revisits it)
+  const starts: [number, number][] = [];
+  for (let x = 1; x < w - 1; x++) starts.push([x, 0]);
+  if (!starts.length) return null;
+  const [sx, sy] = starts[Math.floor(rng() * starts.length)];
+  const cand = cellsList.filter(([x, y]) => !(x === sx && y === sy));
+  for (let i = cand.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [cand[i], cand[j]] = [cand[j], cand[i]]; }
+  for (let i = 0; i < Math.min(params.stars, cand.length); i++) {
+    const [x, y] = cand[i];
+    grid[y][x] = grid[y][x].toUpperCase();
+  }
+  return gridDef(index, params, grid.map(r => r.join('')), w, [sx, sy, 1], `u ${c}?r c0`);
+}
+
+
 // Traces a single attempt; exported for tests and tuning. `why` receives the
-// rejection reason when the attempt fails.
+// rejection reason when the attempt fails. `stage` (from the pipeline's
+// fallback ladder) only affects which archetypes are eligible.
 export function tryGen(index: number, params: GenParams, rng: Rng,
-  why?: { reason: string }): Def | null {
+  why?: { reason: string }, stage = 0): Def | null {
+  const arch = archetypeFor(index, stage);
+  if (arch === 'ring' || arch === 'snake') {
+    const def = arch === 'ring' ? buildRing(rng, params, index) : buildSnake(rng, params, index);
+    if (!def) { if (why) why.reason = 'trace'; return null; }
+    if (!wins(def)) { if (why) why.reason = 'judge'; return null; }
+    return def;
+  }
   const prog = randomProg(rng, params);
   const t = trace(prog, rng, params);
   if (!t) { if (why) why.reason = 'trace'; return null; }
 
   // Quality gates — reject degenerate traces before judging.
   // The map must be reasonably large: forces programs that explore.
-  const minCells = Math.max(4, Math.floor(params.cells * 0.4));
+  const minCells = Math.max(4, Math.floor(params.cells * 0.25));
   if (t.colors.size < minCells) { if (why) why.reason = 'small'; return null; }
   // Mechanics must actually be exercised once their tier grants them: a turn
   // must have fired (no straight-line maps), conditions/paint/helpers must at

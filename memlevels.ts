@@ -9,12 +9,18 @@ export interface MemLevel {
   twist: number; // how strongly growth favours branchy, thin shapes
 }
 
-// Grid grows 5×5 → 6×6 → 7×7, the shape covers less of the grid, it is shown for less time
-// and it grows branchier as levels rise.
+// Grid grows 5×5 → 6×6 → 7×7 → 8×8, the shape covers less of the grid, it is shown for less time
+// and it grows branchier as levels rise. The curve continues past MEM_LEVELS
+// (endless memory): show time bottoms out at 450ms, size at 6 cells.
 export function memLevel(l: number): MemLevel {
-  const t = l / (MEM_LEVELS - 1);
-  const n = l < 17 ? 5 : l < 34 ? 6 : 7;
-  return { n, size: Math.round((0.56 - 0.26 * t) * n * n), show: Math.round(3200 - 2300 * t), twist: 3 * t };
+  const t = Math.min(l / (MEM_LEVELS - 1), 1.6);
+  const n = l < 17 ? 5 : l < 34 ? 6 : l < 60 ? 7 : 8;
+  return {
+    n,
+    size: Math.max(6, Math.round((0.56 - 0.26 * t) * n * n)),
+    show: Math.max(450, Math.round(3200 - 2300 * t)),
+    twist: Math.min(4.5, 3 * t),
+  };
 }
 
 // Grows a connected polyomino one cell at a time from a random seed. Each frontier cell is weighted

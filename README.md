@@ -2,7 +2,7 @@
 
 A programming puzzle game in TypeScript, in the style of RoboZZle. You do not steer the robot directly. You write a small program, press run, and the robot follows it. The goal of each level is to collect every star without stepping off the colored path.
 
-The game has 50 levels, ordered by difficulty, and runs in the browser with no framework. An endless mode with procedurally generated levels — each verified by a solver to be winnable with a unique minimal program — is in development (see [Endless mode](#endless-mode-in-development)).
+The game has 50 hand-made levels, an endless mode with procedurally generated levels (each proven by a solver to have exactly one minimal solution), and a memory game with an endless ladder and a one-life streak run. It runs in the browser with no framework.
 
 ## Run
 
@@ -34,20 +34,76 @@ Run this after adding or editing levels.
 npm run test:solver
 ```
 
-Runs the endless-mode solver's test suite (`solver.test.ts`): determinism of the seeded RNG, solver correctness on hand-built cases, and — for the small hand-made levels — a check that the solver finds a winning program no longer than the stored reference. The CI workflow runs both suites.
+Runs the endless-mode solver's test suite (`solver.test.ts`): determinism of the seeded RNG, solver correctness on hand-built cases, and — for the small hand-made levels — a check that the solver finds a winning program no longer than the stored reference.
 
-## Endless mode (in development)
+```
+npm run test:gen
+```
 
-The plan: infinitely many procedurally generated levels, deterministic per index (level N is derived from seed N, never stored), each accepted only if a exhaustive solver proves it is winnable with exactly one minimal program (fewest filled slots). Planned stages:
+Runs the generator's test suite (`gen.test.ts`): every generated level is deterministic, connected, inside the 16×12 canvas, and confirmed winnable by the real engine. The CI workflow runs all three suites.
 
-| Stage | Status | What it adds |
-| --- | --- | --- |
-| Solver + seeded RNG | **done** | `solver.ts` enumerates programs by increasing size and reuses `engine.step` to test them; `rng.ts` gives reproducible seeds |
-| Generator | next | `gen.ts` grows maps, places stars/robot, and picks constraints from a difficulty tier curve |
-| Quality filters | planned | reject degenerate levels; require the tier's mechanic to be load-bearing |
-| Endless UI | planned | third mode tab, sliding level window, generated hints, par scores |
-| Daily challenge | planned | date-seeded levels, streaks, shareable results |
-| Editor + share codes | planned | build a level, solver-validates it, share by URL |
+```
+npm run test:pipeline
+```
+
+Runs the endless-mode pipeline's test suite (`pipeline.test.ts`): generated
+levels are deterministic, ship only with a proven-unique minimal solution, and
+the tier's mechanic is load-bearing in that solution.
+
+```
+npm run test:daily
+```
+
+Runs the daily-challenge test suite (`daily.test.ts`): the date→level mapping
+is deterministic and stays inside its tier band, and the streak bookkeeping
+handles first solves, consecutive days, missed days and same-day replays. The
+CI workflow runs all five suites.
+
+## Endless mode
+
+The third mode tab generates levels forever. Level N is derived from seed N —
+nothing is stored — so the ladder is identical on every machine and every run.
+A generated level ships only when the exhaustive solver proves it:
+
+- **winnable** (the real engine confirms the program that shaped the map),
+- **uniquely solvable at the minimum**: exactly one minimal winning program
+  exists (fewest filled slots; programs that play identically — e.g. a
+  condition that never fires — count once),
+- **mechanic-faithful**: from tier 1 the minimal solution must turn, from
+  tier 3 it must use a condition.
+
+Every 10 levels a tier ratchets up map size, star count, conditions, paint and
+function count, saturating at tier 12. Levels also come in **archetypes**,
+like the hand-made campaign's themes: **rings** (rectangle laps), **snakes**
+(serpentines with gap rows) and free-form **meanders**, rotating so
+consecutive levels play differently. Rings and snakes are built
+geometrically — their corner cells carry the condition color — and the same
+engine judge and uniqueness solver verify them. If a tier's full parameters
+cannot be verified within a fixed attempt budget, the generator
+deterministically falls back to narrower parameters — every shipped level is
+still exactly verified; the hardest tiers simply get the hardest level that is
+provable.
+
+Generation can take a few seconds on high tiers; it runs behind a "Building
+level…" overlay, and the next level is pre-generated while you play. The
+subtitle shows the par ("solvable in N slots") and Hint reveals the unique
+minimal program. The header shows a sliding window of level numbers; solved
+levels and your current position are saved in local storage.
+
+## Daily challenge
+
+The fourth mode tab serves one shared puzzle per UTC calendar day: the date
+maps to a level in the endless pipeline, so every player gets the same
+puzzle and it is verified exactly like an endless level. Difficulty follows
+the weekday — easiest on Monday, hardest on Saturday, a relaxed tier on
+Sunday (`daily.ts` holds the mapping).
+
+Solving today's puzzle extends your **streak**: consecutive solved days add
+up, missing a day resets the count, and the best streak ever is kept. The
+win overlay has a **Copy result** button that puts a plain-text summary
+(`Zzle daily YYYY-MM-DD — solved in N steps · streak S`) on the clipboard.
+The dots row becomes a seven-day strip of the past week; solved days can be
+replayed from there. Streak state lives in local storage (`zzle-daily`).
 
 ## Deploy
 
@@ -95,11 +151,12 @@ There are three colors: purple, teal (hatched) and orange. Colors carry no fixed
 | Speed | Cycle through three speeds |
 | Skip | Go to the next level without solving the current one |
 | Previous | Go back one level |
-| Level dots | Jump to any level. Solved levels are marked |
+| Level dots | Jump to any level. Solved levels are marked. Endless mode shows a sliding window around the current level; Daily mode shows the past seven days |
 | How to play | Opens a short rules summary |
 | Hint | Opens a short explanation of the current level, with a button that fills in the reference solution |
+| Ctrl+Z | Undo the last program change |
 
-Keyboard: arrow keys move the slot selection, Backspace or Delete clears the selected slot, Enter runs or pauses, Escape closes a dialog.
+Keyboard: arrow keys move the slot selection, Backspace or Delete clears the selected slot, Enter runs or pauses, Escape closes a dialog, Ctrl+Z undoes.
 
 After two failed runs on a level, the Hint button pulses.
 
@@ -119,15 +176,23 @@ Solved levels and the current level are saved in the browser's local storage.
 | File | Purpose |
 | --- | --- |
 | `index.html` | Page layout and styles |
-| `game.ts` | User interface, canvas rendering, input, level navigation, hint dialog |
+| `game.ts` | User interface, canvas rendering, input, mode switching, endless-mode loading, hint dialog |
 | `engine.ts` | Game rules with no DOM access: map parsing, program parsing, step function |
 | `levels.ts` | Level definitions |
 | `hints.ts` | One hint per level, in the same order as `levels.ts` |
+| `memory.ts` | Memory game mode: endless ladder past level 50, one-life streak runs, animations and sound |
+| `memlevels.ts` | Memory mode rules: difficulty curve (up to 8×8 grids) and shape generation |
 | `test.ts` | Runs each level's reference solution against the engine |
 | `rng.ts` | Seeded PRNG for endless-mode generation |
 | `solver.ts` | Exhaustive search for minimal winning programs (endless mode) |
 | `solver.test.ts` | Solver and RNG test suite |
-| `styles/tw.css` | Tailwind CSS entry with the game's design tokens |
+| `gen.ts` | Procedural level generator (endless mode) |
+| `gen.test.ts` | Generator test suite |
+| `pipeline.ts` | Endless-mode pipeline: generates, then proves uniqueness and mechanic faithfulness |
+| `pipeline.test.ts` | Pipeline test suite |
+| `daily.ts` | Daily challenge: UTC date → level index, streak bookkeeping, share text |
+| `daily.test.ts` | Daily-challenge test suite |
+| `styles/tw.css` | Tailwind CSS entry: theme tokens and game component styles |
 | `build.mjs` | Production build: Tailwind, then esbuild |
 | `render.yaml` | Render static-site deployment blueprint |
 | `package.json` | Scripts and dev dependencies |

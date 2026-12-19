@@ -19,6 +19,8 @@ export interface SolveOptions {
   maxSims?: number;      // cap on simulations (default 200_000)
   timeBudgetMs?: number; // wall-clock cap (default 10_000)
   maxWinners?: number;   // cap on collected distinct winners (default 1000)
+  dedupe?: 'string' | 'trace'; // how distinct winners are told apart
+  stopAtMultiple?: boolean;    // stop enumerating once 2 distinct winners exist
 }
 
 export interface SolveResult {
@@ -62,13 +64,15 @@ export function solve(def: Def, opts: SolveOptions = {}): SolveResult {
   const maxSims = opts.maxSims ?? 200_000;
   const timeBudgetMs = opts.timeBudgetMs ?? 10_000;
   const maxWinners = opts.maxWinners ?? 1000;
+  const dedupe = opts.dedupe ?? 'string';
+  const stopAtMultiple = opts.stopAtMultiple ?? false;
 
   const t0 = Date.now();
   const lens = new Array<number>(F).fill(0);
   const prog: Slot[][] = def.f.map(n => new Array(n));
   const seen = new Set<string>();
   const winners: string[] = [];
-  let sims = 0, budgetHit = false, truncated = false;
+  let sims = 0, budgetHit = false, stopped = false, truncated = false;
   let foundAtK: number | null = null, winnerShape: number[] | null = null;
 
   // One Sim, reset in place per candidate — newSim per simulation dominates
@@ -100,18 +104,39 @@ export function solve(def: Def, opts: SolveOptions = {}): SolveResult {
     }
   }
 
+  // Behavioral fingerprint of a winning run: the robot's position, direction
+  // and the painted cell value after every visible action. Two programs with
+  // the same fingerprint play identically — e.g. a slot with a condition that
+  // never fires is behaviorally an empty slot, and "l r" cancels itself. Such
+  // variants must not count as extra solutions when uniqueness is judged.
+  function traceFingerprint(): string {
+    const probe = newSim(def);
+    const parts: string[] = [];
+    for (;;) {
+      step(probe, prog);
+      if (probe.status !== 'run' && probe.status !== 'ready') break;
+      parts.push(probe.x + ',' + probe.y + ',' + probe.d + ',' + probe.board[probe.y][probe.x]);
+    }
+    parts.push(probe.status);
+    return parts.join(';');
+  }
+
   function recordWinner() {
     if (winnerShape === null) winnerShape = [...lens];
-    const str = programToString(prog);
+    const str = dedupe === 'trace' ? traceFingerprint() : programToString(prog);
     if (seen.has(str)) return;
     seen.add(str);
-    if (winners.length < maxWinners) winners.push(str);
+    if (winners.length < maxWinners) winners.push(programToString(prog));
     else truncated = true;
+    if (stopAtMultiple && seen.size >= 2) stopped = true;
   }
 
   function enumAssign(f: number, i: number): void {
-    if (budgetHit) return;
-    if ((sims & 255) === 0 && Date.now() - t0 > timeBudgetMs) { budgetHit = true; return; }
+    if (budgetHit || stopped) return;
+    if (sims >= maxSims || ((sims & 255) === 0 && Date.now() - t0 > timeBudgetMs)) {
+      budgetHit = true;
+      return;
+    }
     while (f < F && i >= lens[f]) { f++; i = 0; }
     if (f === F) {
       sims++;
@@ -121,12 +146,12 @@ export function solve(def: Def, opts: SolveOptions = {}): SolveResult {
     for (let o = 0; o < optA.length; o++) {
       prog[f][i] = { c: optC[o], a: optA[o] };
       enumAssign(f, i + 1);
-      if (budgetHit) return;
+      if (budgetHit || stopped) return;
     }
   }
 
   function enumLens(f: number, remaining: number): void {
-    if (budgetHit) return;
+    if (budgetHit || stopped) return;
     if (f === F) {
       if (remaining !== 0) return;
       enumAssign(0, 0);
@@ -138,11 +163,11 @@ export function solve(def: Def, opts: SolveOptions = {}): SolveResult {
       lens[f] = mf;
       prog[f].length = mf;
       enumLens(f + 1, remaining - mf);
-      if (budgetHit) return;
+      if (budgetHit || stopped) return;
     }
   }
 
-  for (let k = 1; k <= maxSlots && !budgetHit; k++) {
+  for (let k = 1; k <= maxSlots && !budgetHit && !stopped; k++) {
     enumLens(0, k);
     if (seen.size > 0 && !budgetHit) { foundAtK = k; break; }
   }
