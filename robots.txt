@@ -1,0 +1,5 @@
+# Zzle — allowed everywhere; sitemap lists the single page.
+User-agent: *
+Allow: /
+
+Sitemap: https://robozzle.onrender.com/sitemap.xml

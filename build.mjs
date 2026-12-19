@@ -22,6 +22,9 @@ await build({
   minify: true,
 });
 
+// Static SEO files ship as-is (robots.txt, sitemap.xml).
+for (const f of ['robots.txt', 'sitemap.xml']) await cp(f, `dist/${f}`);
+
 // index.html references game.ts (the Bun dev server transpiles it on the fly);
 // the bundle is game.js, so point the script tag at it for production.
 const html = await readFile('index.html', 'utf8');
